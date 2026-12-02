@@ -46,6 +46,9 @@ button switches between a light DeBank theme and a dark Pendle one.
   day when this was written (reset at 00:00 UTC): when Zerion answers that the day's quota
   is spent, the page does not retry and says so with the reset time.
 - **Manual**: TON, loan, poker, corrections — edited on the page.
+- **Links**: a position's name opens its page in the protocol's app in a new tab (the market,
+  vault or pool; where the app has no such page, its portfolio or the wallet on DeBank /
+  Jupiter), to look at it or act on it there. Manual rows have none.
 - **History**: a snapshot on open / ⟳ when the last one is over an hour old and every source answered.
 
 A new person's copy has no `data/`, so their page opens empty and fills as they add

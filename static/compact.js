@@ -100,6 +100,11 @@ function zoneSelect(p) {
   return `<select class="zs${p.pinned ? " pinned" : ""}" data-id="${esc(p.id)}" aria-label="Зона"
     title="${p.source === "manual" ? "Ручная позиция" : p.pinned ? `Выбрано вручную; по правилам — ${ZONE_NAME[p.defaultZone]}` : "Выбрано по правилам CGS"}">${opts.join("")}</select>`;
 }
+/* A position's name, as a link to its page in the protocol's app when it has one */
+const host = (u) => { try { return new URL(u).host.replace(/^www\./, ""); } catch { return ""; } };
+const label = (p, text) => (p.url && host(p.url)
+  ? `<a class="label" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="Открыть на ${esc(host(p.url))}">${esc(text)}</a>`
+  : `<span class="label">${esc(text)}</span>`);
 const stale = (p) => (p.stale ? `<span class="stale" title="Источник не ответил — данные на ${clock(p.updatedAt)}">●</span>` : "");
 /* A manual row's editable cells, in whichever table it sits: name, $ value,
    zone (+ delete), and for Growth the loan fields. A field not filled in yet
@@ -153,13 +158,13 @@ function renderTables() {
         <td>${p.kind === "lending" ? `<span class="hf ${hfState(p.hf, t)}">${num(p.hf)}</span>` : ""}</td><td>${pct(cv / s.growth)}</td><td>${c.zone}</td></tr>`;
     }
     if (p.kind !== "lending") {
-      return `<tr><td><div class="nm">${avatar(p)}<span class="label">${esc(p.name)}</span><span class="sub">без займа</span></div></td>
+      return `<tr><td><div class="nm">${avatar(p)}${label(p, p.name)}<span class="sub">без займа</span></div></td>
         <td>${usd(posValue(p), 0)}</td><td class="opt"></td><td class="opt"></td><td class="dim">—</td><td></td><td></td><td></td><td>${pct(posValue(p) / s.growth)}</td><td>${zoneSelect(p)}</td></tr>`;
     }
     const c = p.collateral[0], cv = collValue(p), dv = debtValue(p);
     const qty = p.collateral.length === 1 && ok(c.amount) ? `${amt(c.amount)} ${c.symbol}` : "";
     const price = ok(c?.price) ? usd(c.price, c.price < 10 ? 2 : 0) : "";
-    return `<tr><td><div class="nm" title="${esc(`${lendingTitle(p)} · ${subOf(p)}${qty ? ` · ${qty} по ${price}` : ""}`)}">${avatar(p)}<span class="label">${esc(lendingTitle(p))}</span><span class="sub">${esc(subOf(p))}</span>${stale(p)}</div></td>
+    return `<tr><td><div class="nm" title="${esc(`${lendingTitle(p)} · ${subOf(p)}${qty ? ` · ${qty} по ${price}` : ""}`)}">${avatar(p)}${label(p, lendingTitle(p))}<span class="sub">${esc(subOf(p))}</span>${stale(p)}</div></td>
       <td>${usd(cv, 0)}</td>
       <td class="dim opt">${p.collateral.length === 1 && ok(c.amount) ? amt(c.amount) : ""}</td>
       <td class="dim opt">${price}</td>
@@ -183,7 +188,7 @@ function renderTables() {
 
   const rest = [...by.unassigned, ...by.excluded];
   $("#other").innerHTML = rest.length ? `<span>${by.unassigned.length ? "Без зоны (только в Total Value):" : "Вне CGS:"}</span>` +
-    rest.map((p) => `<span>${esc(titleOf(p))} <b>${usd(posValue(p), 0)}</b> ${zoneSelect(p)}${p.source === "manual"
+    rest.map((p) => `<span>${label(p, titleOf(p))} <b>${usd(posValue(p), 0)}</b> ${zoneSelect(p)}${p.source === "manual"
       ? `<button class="x" data-del="${esc(p.id.slice(7))}" title="Удалить" aria-label="Удалить">✕</button>` : ""}</span>`).join("") : "";
 }
 
@@ -199,7 +204,7 @@ function flatTable(z, title, list, total, ratio, canAdd = false) {
       return `<tr data-m="${esc(p.id.slice(7))}"><td>${c.name}</td><td>${c.value}</td><td>${total ? pct(v / total) : "—"}</td><td>${c.zone}</td></tr>`;
     }
     const extra = p.kind === "lending" ? `нетто · HF ${num(p.hf)}` : subOf(p);
-    return `<tr><td><div class="nm" title="${esc(`${p.name} · ${p.protocol} · ${p.chain}`)}">${avatar(p)}<span class="label">${esc(titleOf(p))}</span><span class="sub">${esc(extra)}</span>${stale(p)}</div></td>
+    return `<tr><td><div class="nm" title="${esc(`${p.name} · ${p.protocol} · ${p.chain}`)}">${avatar(p)}${label(p, titleOf(p))}<span class="sub">${esc(extra)}</span>${stale(p)}</div></td>
       <td>${usd(v, v < 1000 ? 2 : 0)}</td><td>${total ? pct(v / total) : "—"}</td><td>${zoneSelect(p)}</td></tr>`;
   }).join("");
   const dv = dust.reduce((a, p) => a + posValue(p), 0);

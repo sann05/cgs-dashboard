@@ -135,6 +135,34 @@ const CGS = (() => {
   // Pendle PTs of a stable count as that stable: "PT-sUSDE-25SEP2025"
   const isStable = (sym) => STABLES.has(sym.toUpperCase().replace(/^PT-(.+?)(-\d+[A-Z]{3}\d+)?$/, "$1"));
 
+  /* ------------------------------------------------- position links */
+  /* Each position carries `url`: the protocol's own page where it can be
+     seen and acted on (connect the wallet there). Where the app has no page
+     per position, the closest one: the market, the pool, the portfolio. */
+  // "AaveV3Arbitrum" -> proto_arbitrum_v3, "AaveV3Ethereum" -> proto_mainnet_v3, "AaveV3EthereumLido" -> proto_lido_v3
+  const aaveUrl = (name) => {
+    const n = name.replace(/^AaveV3/, "");
+    const slug = n === "Ethereum" ? "mainnet" : n.replace(/^Ethereum/, "").toLowerCase();
+    return `https://app.aave.com/dashboard/?marketName=proto_${slug}_v3`;
+  };
+  const AAVE4_URL = "https://pro.aave.com/";
+  const PENDLE_SLUGS = { 1: "ethereum", 10: "optimism", 56: "bnbchain", 146: "sonic", 999: "hyperevm", 5000: "mantle",
+    8453: "base", 9745: "plasma", 42161: "arbitrum", 80094: "berachain" };
+  const pendleUrl = (chainId, market, leg) => {
+    const chain = PENDLE_SLUGS[chainId] ? `chain=${PENDLE_SLUGS[chainId]}` : "";
+    return leg === "lp" ? `https://app.pendle.finance/trade/pools/${market}/zap/in?${chain}`
+      : `https://app.pendle.finance/trade/markets/${market}/swap?view=${leg}&${chain}`;
+  };
+  // Compound's app names a market "<base>-<network>" (usdc-arb, weth-basemainnet); an unknown one opens usdc-mainnet
+  const COMPOUND_NETS = { Ethereum: "mainnet", Arbitrum: "arb", Base: "basemainnet", Optimism: "op", Polygon: "polygon",
+    Linea: "linea", Mantle: "mantle", Scroll: "scroll", Unichain: "unichain" };
+  const compoundUrl = (chain, base) => {
+    const sym = chain === "Polygon" && base === "USDC" ? "usdc.e" : base.toLowerCase();
+    return `https://app.compound.xyz/?market=${sym}-${COMPOUND_NETS[chain] || "mainnet"}`;
+  };
+  // only http(s) links from an API reach the page
+  const appUrl = (u) => (typeof u === "string" && /^https?:\/\//.test(u) ? u : null);
+
   /* ---------------------------------------------------------- Aave V3 */
   const aaveMarkets = { at: 0, list: [] };
   async function aaveQ(query, variables = {}) {
@@ -175,6 +203,7 @@ const CGS = (() => {
       const lt = Number(s.currentLiquidationThreshold.value);
       const chain = m.chain.name;
       const label = m.name.replace("AaveV3", "") || chain;
+      const url = aaveUrl(m.name);
       const supplies = d.userSupplies.filter((x) => keyOf(x) === k && Number(x.balance.usd) > 0.01);
       const borrows = d.userBorrows.filter((x) => keyOf(x) === k && Number(x.debt.usd) > 0.01);
       const coll = borrows.length ? supplies.filter((x) => x.isCollateral) : [];
@@ -183,12 +212,12 @@ const CGS = (() => {
         const sym = x.currency.symbol;
         out.push({
           id: `aave3:${wallet}:${k}:${sym}`, kind: "asset", source: "aave", protocol: "Aave V3", chain,
-          name: `${sym} supply`, symbols: [sym], amount: Number(x.balance.amount.value), value: Number(x.balance.usd),
+          name: `${sym} supply`, symbols: [sym], amount: Number(x.balance.amount.value), value: Number(x.balance.usd), url,
         });
       }
       if (borrows.length) {
         out.push({
-          id: `aave3:${wallet}:${k}`, kind: "lending", source: "aave", protocol: "Aave V3", chain, name: label,
+          id: `aave3:${wallet}:${k}`, kind: "lending", source: "aave", protocol: "Aave V3", chain, name: label, url,
           collateral: coll.map((x) => ({ symbol: x.currency.symbol, amount: Number(x.balance.amount.value),
             value: Number(x.balance.usd), price: Number(x.balance.usdPerToken), lt })),
           debt: borrows.map((x) => ({ symbol: x.currency.symbol.replace("₮", "T"), amount: Number(x.debt.amount.value), value: Number(x.debt.usd) })),
@@ -233,12 +262,12 @@ const CGS = (() => {
         const l = leg(x.balance);
         out.push({
           id: `aave4:${wallet}:${key}:${l.symbol}`, kind: "asset", source: "aave4", protocol: "Aave V4", chain,
-          name: `${l.symbol} supply${sp.name === "Main" ? "" : ` · ${sp.name}`}`, symbols: [l.symbol], amount: l.amount, value: l.value,
+          name: `${l.symbol} supply${sp.name === "Main" ? "" : ` · ${sp.name}`}`, symbols: [l.symbol], amount: l.amount, value: l.value, url: AAVE4_URL,
         });
       }
       if (borrows.length) {
         out.push({
-          id: `aave4:${wallet}:${key}`, kind: "lending", source: "aave4", protocol: "Aave V4", chain, name: `V4 ${sp.name}`,
+          id: `aave4:${wallet}:${key}`, kind: "lending", source: "aave4", protocol: "Aave V4", chain, name: `V4 ${sp.name}`, url: AAVE4_URL,
           collateral: coll.map((x) => ({ ...leg(x.balance), lt: Number(x.reserve.settings.collateralFactor.value) || null })),
           debt: borrows.map((x) => { const { symbol, amount: a, value } = leg(x.debt); return { symbol, amount: a, value }; }),
           hf: pos.healthFactor.current ? Number(pos.healthFactor.current) : null,
@@ -316,7 +345,7 @@ const CGS = (() => {
       const debt = borrow > 0.01 ? legs(o.state.borrows, "borrowReserve", borrow) : [];
       const tag = o.humanTag || "";
       out.push({
-        id: `kamino:${o.obligationAddress}`, kind: "lending", source: "kamino", protocol: "Kamino", chain: "Solana",
+        id: `kamino:${o.obligationAddress}`, kind: "lending", source: "kamino", protocol: "Kamino", chain: "Solana", url: "https://kamino.com/home",
         name: market.replace(" Market", "") + (tag && tag !== "Vanilla" ? ` · ${tag}` : ""),
         collateral: coll, debt: debt.map(({ symbol, amount, value }) => ({ symbol, amount, value })),
         hf: borrow > 0.01 ? Number(st.borrowLiquidationLimit) / borrow : null,
@@ -343,7 +372,8 @@ const CGS = (() => {
       const amount = Number(p.totalShares) * Number(m.tokensPerShare);
       const symbol = symbols[v.mint] || "?";
       return { id: `kamino:earn:${wallet}:${p.vaultAddress}`, kind: "asset", source: "kamino", protocol: "Kamino", chain: "Solana",
-        name: v.name || `Kamino Earn ${symbol}`, symbols: [symbol], amount, value: amount * Number(m.tokenPrice) };
+        name: v.name || `Kamino Earn ${symbol}`, symbols: [symbol], amount, value: amount * Number(m.tokenPrice),
+        url: `https://kamino.com/earn/lend/${p.vaultAddress}/vault-overview` };
     });
   }
 
@@ -375,7 +405,7 @@ const CGS = (() => {
     const prices = await jupiterPrices(held);
     return [{
       id: `solana:${wallet}`, kind: "asset", source: "solana", protocol: "Wallet", chain: "Solana",
-      name: "Кошелёк Solana", symbols: held.map((m) => SOLANA_TOKENS[m] || "SOL"), amount: null,
+      name: "Кошелёк Solana", symbols: held.map((m) => SOLANA_TOKENS[m] || "SOL"), amount: null, url: `https://jup.ag/portfolio/${wallet}`,
       value: held.reduce((a, m) => a + amounts[m] * (prices[m] || 0), 0),
       prices: { SOL: prices[SOL_MINT] },
     }];
@@ -439,7 +469,8 @@ const CGS = (() => {
       if (!prices[mint]) throw new SourceError(`GMTrade: нет цены GLV ${mint.slice(0, 6)}…`);
       const [name, symbols] = GMTRADE_GLV[mint] || [`GLV ${mint.slice(0, 6)}…`, []];
       out.push({ id: `gmtrade:${wallet}:${mint}`, kind: "asset", source: "gmtrade", protocol: "GMTrade", chain: "Solana",
-        name: staked.has(mint) ? `${name} · стейк` : name, symbols, amount: null, tokens: amount, value: amount * prices[mint] });
+        name: staked.has(mint) ? `${name} · стейк` : name, symbols, amount: null, tokens: amount, value: amount * prices[mint],
+        url: "https://www.gmtrade.xyz/pools" });
     }
     return out;
   }
@@ -487,6 +518,8 @@ const CGS = (() => {
     if (squid.errors) throw new SourceError(`GMX indexer: ${squid.errors[0].message}`);
     const usd = Object.fromEntries(squid.data.marketInfos.map((m) => [m.marketTokenAddress.toLowerCase(), Number(m.poolValue) / 1e30]));
     const names = Object.fromEntries(marketList.markets.map((m) => [m.marketToken.toLowerCase(), m.name]));
+    // GMX's pool page only opens with the address as the API spells it (checksummed)
+    const spelled = Object.fromEntries([...marketList.markets.map((m) => m.marketToken), ...glvs.glvs.map((g) => g.glvToken)].map((a) => [a.toLowerCase(), a]));
     for (const g of glvs.glvs) {
       const t = g.glvToken.toLowerCase();
       usd[t] = g.markets.reduce((a, m) => a + Number(m.balanceUsd), 0) / 1e30;
@@ -505,6 +538,7 @@ const CGS = (() => {
       out.push({
         id: `gmx:arbitrum:${wallet}:${t}`, kind: "asset", source: "gmx", protocol: "GMX V2", chain: "Arbitrum",
         name, symbols: symbolsOf(name), amount: null, tokens: Number(bal) / 1e18, value,
+        url: `https://app.gmx.io/pools/details?market=${spelled[t] || t}&chainId=42161`,
       });
     }
     return out;
@@ -533,6 +567,7 @@ const CGS = (() => {
       { u: [wallet], a: wallet });
     const chainOf = (n) => (n === "Arbitrum One" ? "Arbitrum" : n === "OP Mainnet" ? "Optimism" : n);
     const units = (raw, dec) => Number(raw) / 10 ** (dec ?? 18);
+    const app = (chain, kind, id) => `https://app.morpho.org/${chain.toLowerCase().replace(/\s+/g, "")}/${kind}/${id}`;
     const out = [];
     for (const m of d.marketPositions?.items || []) {
       const { market: mk, state: st } = m;
@@ -540,18 +575,19 @@ const CGS = (() => {
       const borrow = Number(st.borrowAssetsUsd || 0), coll = Number(st.collateralUsd || 0), supply = Number(st.supplyAssetsUsd || 0);
       if (supply >= 1) {
         out.push({ id: `morpho:${wallet}:${mk.marketId}:supply`, kind: "asset", source: "morpho", protocol: "Morpho", chain,
-          name: `${loan.symbol} supply · ${col?.symbol || "idle"}`, symbols: [loan.symbol], amount: units(st.supplyAssets, loan.decimals), value: supply });
+          name: `${loan.symbol} supply · ${col?.symbol || "idle"}`, symbols: [loan.symbol], amount: units(st.supplyAssets, loan.decimals), value: supply,
+          url: app(chain, "market", mk.marketId) });
       }
       if (coll < 1 && borrow < 1) continue;
       const amount = units(st.collateral, col.decimals);
       const leg = { symbol: col.symbol, amount, value: coll, price: amount ? coll / amount : null, lt: Number(mk.lltv) / 1e18 };
       if (borrow < 1) {
         out.push({ id: `morpho:${wallet}:${mk.marketId}`, kind: "asset", source: "morpho", protocol: "Morpho", chain,
-          name: `${col.symbol} collateral`, symbols: [col.symbol], amount, value: coll });
+          name: `${col.symbol} collateral`, symbols: [col.symbol], amount, value: coll, url: app(chain, "market", mk.marketId) });
         continue;
       }
       out.push({ id: `morpho:${wallet}:${mk.marketId}`, kind: "lending", source: "morpho", protocol: "Morpho", chain,
-        name: `${col.symbol}/${loan.symbol}`, collateral: [leg],
+        name: `${col.symbol}/${loan.symbol}`, collateral: [leg], url: app(chain, "market", mk.marketId),
         debt: [{ symbol: loan.symbol, amount: units(st.borrowAssets, loan.decimals), value: borrow }],
         hf: ok(m.healthFactor) ? Number(m.healthFactor) : null });
     }
@@ -562,7 +598,7 @@ const CGS = (() => {
       if (value < 1) continue;
       out.push({ id: `morpho:${wallet}:vault:${v.vault.address.toLowerCase()}`, kind: "asset", source: "morpho", protocol: "Morpho",
         chain: chainOf(v.vault.chain.network), name: v.vault.name, symbols: [v.vault.asset.symbol],
-        amount: units(v.assets, v.vault.asset.decimals), value });
+        amount: units(v.assets, v.vault.asset.decimals), value, url: app(chainOf(v.vault.chain.network), "vault", v.vault.address) });
     }
     return out;
   }
@@ -591,6 +627,7 @@ const CGS = (() => {
             id: `pendle:${wallet}:${pos.marketId}:${leg}`, kind: "asset", source: "pendle", protocol: "Pendle",
             chain: PENDLE_CHAINS[chainId] || `Chain ${chainId}`, name: symbol, symbols: [symbol], leg, stable,
             amount: Number(pos[leg].balance) / 10 ** (m[leg]?.decimals ?? 18), value,
+            url: pendleUrl(chainId, address, leg),
           });
         }
       }
@@ -628,12 +665,12 @@ const CGS = (() => {
         const id = `fluid:${wallet}:${chainId}:${n.id}`;
         const syms = [...new Set(coll.map((l) => l.symbol))];
         if (dv < 1) {
-          out.push({ id, kind: "asset", source: "fluid", protocol: "Fluid", chain, name: `${syms.join(" + ")} · Fluid #${n.id}`, symbols: syms,
+          out.push({ id, kind: "asset", source: "fluid", protocol: "Fluid", chain, name: `${syms.join(" + ")} · Fluid #${n.id}`, symbols: syms, url: `https://fluid.io/${chainId}/borrowing`,
             amount: coll.length === 1 ? coll[0].amount : null, value: cv });
           continue;
         }
         const lt = Number(v.liquidationThreshold) / 1e4;
-        out.push({ id, kind: "lending", source: "fluid", protocol: "Fluid", chain, name: `Fluid #${n.id}`,
+        out.push({ id, kind: "lending", source: "fluid", protocol: "Fluid", chain, name: `Fluid #${n.id}`, url: `https://fluid.io/${chainId}/borrowing`,
           collateral: coll.map((l) => ({ ...l, lt })),
           debt: debt.map(({ symbol, amount, value }) => ({ symbol, amount, value })),
           hf: (Number(n.supply) * Number(v.oraclePriceLiquidate) / 1e27 * lt) / Number(n.borrow) });
@@ -713,7 +750,7 @@ const CGS = (() => {
         if (!price) throw new SourceError(`DefiLlama: нет цены ${symbol}`);
         if (amount * price < 1) continue;
         out.push({ id: `wallet:${wallet}:${c.zerion}:${addr}`, kind: "asset", source: "wallet", protocol: "Кошелёк", chain: c.chain,
-          name: `${symbol} в кошельке`, symbols: [symbol], amount, value: amount * price });
+          name: `${symbol} в кошельке`, symbols: [symbol], amount, value: amount * price, url: `https://debank.com/profile/${wallet}` });
       }
     });
     return out;
@@ -776,6 +813,7 @@ const CGS = (() => {
           usd = p / basePrice;
         }
         const label = `${baseSym} market`, id = `compound:${wallet}:${c.zerion}:${x.m.toLowerCase()}`;
+        const url = compoundUrl(c.chain, baseSym);
         const coll = assets.map((a, k) => {
           const amount = Number(word(r3[3 * k])) / a.scale, price = Number(word(r3[3 * k + 1])) * usd;
           return { symbol: abiString(r3[3 * k + 2]), amount, price, value: amount * price, lt: a.lt, raw: amount * Number(word(r3[3 * k + 1])) * a.lt };
@@ -784,15 +822,15 @@ const CGS = (() => {
         if (x.supply) {
           const amount = Number(x.supply) / 10 ** baseDec;
           if (amount * unit >= 1) out.push({ id: `${id}:supply`, kind: "asset", source: "compound", protocol: "Compound V3", chain: c.chain,
-            name: `${baseSym} supply`, symbols: [baseSym], amount, value: amount * unit });
+            name: `${baseSym} supply`, symbols: [baseSym], amount, value: amount * unit, url });
         }
         const debt = Number(x.borrow) / 10 ** baseDec;
         if (debt * unit < 1) {
           for (const l of coll) if (l.value >= 1) out.push({ id: `${id}:${l.symbol}`, kind: "asset", source: "compound", protocol: "Compound V3",
-            chain: c.chain, name: `${l.symbol} collateral`, symbols: [l.symbol], amount: l.amount, value: l.value });
+            chain: c.chain, name: `${l.symbol} collateral`, symbols: [l.symbol], amount: l.amount, value: l.value, url });
           continue;
         }
-        out.push({ id, kind: "lending", source: "compound", protocol: "Compound V3", chain: c.chain, name: label,
+        out.push({ id, kind: "lending", source: "compound", protocol: "Compound V3", chain: c.chain, name: label, url,
           collateral: coll.map(({ raw, ...l }) => l),
           debt: [{ symbol: baseSym, amount: debt, value: debt * unit }],
           hf: coll.reduce((a, l) => a + l.raw, 0) / (debt * basePrice) });
@@ -845,7 +883,7 @@ const CGS = (() => {
         // Pendle PT / YT / LP tokens on the wallet: counted by the Pendle source
         if (a.position_type === "wallet" && /^(PT|YT)-|^PENDLE-LPT$/.test(sym)) continue;
         const gk = a.position_type === "wallet" ? "wallet" : `${chain}:${proto}:${a.name}`;
-        if (!groups.has(gk)) groups.set(gk, { chain, protocol: proto || "Wallet", name: a.name, deposits: [], loans: [] });
+        if (!groups.has(gk)) groups.set(gk, { chain, protocol: proto || "Wallet", name: a.name, deposits: [], loans: [], url: appUrl(a.application_metadata?.url) });
         const leg = { symbol: sym, amount: Number(a.quantity.float), value, chain, price: a.price ? Number(a.price) : null };
         groups.get(gk)[a.position_type === "loan" ? "loans" : "deposits"].push(leg);
       }
@@ -857,18 +895,18 @@ const CGS = (() => {
       const value = g.deposits.reduce((a, d) => a + d.value, 0);
       if (gk === "wallet") {
         out.push({ id: `zerion:${wallet}:wallet`, kind: "asset", source: "zerion", protocol: "Wallet", chain: "EVM",
-          name: "Кошелёк EVM", symbols: [...new Set(g.deposits.map((d) => d.symbol))].sort(), amount: null, value });
+          name: "Кошелёк EVM", symbols: [...new Set(g.deposits.map((d) => d.symbol))].sort(), amount: null, value, url: `https://debank.com/profile/${wallet}` });
         continue;
       }
       const id = `zerion:${wallet}:${gk}`;
       if (g.loans.length) {
         // LT is unknown from Zerion: HF stays null and the UI flags it.
-        out.push({ id, kind: "lending", source: "zerion", protocol: g.protocol, chain, name: g.name, hf: null,
+        out.push({ id, kind: "lending", source: "zerion", protocol: g.protocol, chain, name: g.name, hf: null, url: g.url || `https://debank.com/profile/${wallet}`,
           collateral: g.deposits.map((d) => ({ ...d, lt: null })),
           debt: g.loans.map(({ symbol, amount, value: v }) => ({ symbol, amount, value: v })) });
       } else {
         const syms = g.deposits.map((d) => d.symbol);
-        out.push({ id, kind: "asset", source: "zerion", protocol: g.protocol, chain, name: g.name, symbols: syms,
+        out.push({ id, kind: "asset", source: "zerion", protocol: g.protocol, chain, name: g.name, symbols: syms, url: g.url || `https://debank.com/profile/${wallet}`,
           amount: new Set(syms).size === 1 ? g.deposits.reduce((a, d) => a + d.amount, 0) : null, value });
       }
     }
