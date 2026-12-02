@@ -2,9 +2,10 @@
 /* The data engine, running in the browser: every person who opens the page
    fetches their own wallets' positions straight from the protocols' public
    APIs and keeps everything (wallets, manual rows, zones, targets, history,
-   …) in this browser's localStorage. The only thing the local server adds is
-   whether Zerion is set up (keys.json) and a proxy to it that adds the key
-   (/zerion/…: server.py locally, functions/ on the hosted copy).
+   …) in this browser's localStorage. The only things the server adds are the
+   WalletConnect project ID (keys.json) and a proxy to Zerion that asks with
+   the visitor's own key (/zerion/…: server.py locally, functions/ on the
+   hosted copy).
 
    Each position has one shape:
      asset    {id, kind: "asset", source, protocol, chain, name, symbols, amount, value}
@@ -80,6 +81,17 @@ const CGS = (() => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const host = (url) => (url.startsWith("zerion/") ? "api.zerion.io" : new URL(url).host);
 
+  /* A 429 that resets this many seconds from now or later is a daily quota
+     (a free Zerion key: 75 positions requests a day, reset at 00:00 UTC), not
+     a per-second limit: asking again cannot help, so it is reported with its
+     reset time instead. Only same-origin answers show the header. */
+  const QUOTA_FAR = 300;
+  function quotaError(url, reset) {
+    const at = new Date(Math.round((Date.now() + reset * 1000) / 60000) * 60000);
+    const hm = (timeZone) => at.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone });
+    return new SourceError(`${host(url)}: дневная квота запросов исчерпана, сброс в ${hm()} (${hm("UTC")} UTC)`);
+  }
+
   async function http(url, { body, headers, attempts = 3, timeout = 25000 } = {}) {
     let err = "";
     for (let i = 0; i < attempts; i++) {
@@ -91,6 +103,8 @@ const CGS = (() => {
           signal: AbortSignal.timeout(timeout),
         });
         if (r.ok) return await r.json();
+        const reset = r.status === 429 ? Number(r.headers.get("RateLimit-Reset")) : 0;
+        if (reset > QUOTA_FAR) throw quotaError(url, reset);
         if (r.status !== 429 && r.status < 500) throw new SourceError(`${host(url)}: HTTP ${r.status}`);
         err = `HTTP ${r.status}`;
       } catch (e) {
@@ -792,15 +806,27 @@ const CGS = (() => {
     (proto === "GMX V2" && chain === "arbitrum") || (proto === "Compound V3" && COMPOUND_ZERION.has(chain));
 
   /* Zerion answers browsers only from localhost: requests go through this
-     copy's own /zerion/ proxy, which adds the key. */
+     copy's own /zerion/ proxy, which asks with the visitor's key (the browser
+     sends it there as a cookie the page cannot read). */
   const viaProxy = (url) => url.replace("https://api.zerion.io/", "zerion/");
+  /* Zerion allows a key one request a second: wallets take turns. */
+  let zerionTurn = Promise.resolve();
+  const zerionSlot = () => {
+    const mine = zerionTurn;
+    zerionTurn = mine.then(() => sleep(1100));
+    return mine;
+  };
+  const zerionPage = (url) => http(url, { attempts: 4 }).catch((e) => {
+    throw /HTTP 401$/.test(e.message) ? new SourceError("Zerion не принял ключ — проверьте его в «Кошельки» → «Ключ Zerion API»") : e;
+  });
   async function zerion(wallet) {
     if (!keys.zerion) throw new SourceError("нет ключа Zerion API");
     let url = `zerion/v1/wallets/${wallet}/positions/?filter%5Bpositions%5D=no_filter` +
       "&filter%5Btrash%5D=only_non_trash&currency=usd&page%5Bsize%5D=100";
     const groups = new Map();
     while (url) {
-      const page = await http(url, { attempts: 4 });
+      await zerionSlot();
+      const page = await zerionPage(url);
       for (const p of page.data) {
         const a = p.attributes;
         const chain = p.relationships.chain.data.id;
@@ -894,7 +920,7 @@ const CGS = (() => {
     gmtrade: { label: "GMTrade (индексатор + RPC)", type: "solana", fetch: gmtrade },
     wallet: { label: "Стейблы и cbHYPE в кошельке EVM (RPC)", type: "evm", fetch: walletStables },
     solana: { label: "Jupiter (кошелёк Solana)", type: "solana", fetch: solanaWallet },
-    // Zerion only covers the leftovers, and only once the person has entered a key.
+    // Zerion only covers the leftovers, and only once the person has entered their own key.
     zerion: { label: "Zerion", type: "evm", fetch: zerion, enabled: () => Boolean(keys.zerion) },
   };
   const HISTORY_EVERY = 3600;
@@ -1173,10 +1199,15 @@ const CGS = (() => {
     save(KEY.config, config);
   }
 
-  /* One setup for everyone who opens this copy (keys.json): whether its
-     Zerion proxy has a key, and the WalletConnect project ID. Keys an earlier
-     version kept per browser are dropped. */
-  const keys = { zerion: false, walletconnect: "" };
+  /* What this copy and this visitor have set up.
+       walletconnect  the copy's project ID (keys.json), one for everyone
+       zerion         this visitor has given their own Zerion API key. The
+                      copy's proxy keeps it in a cookie that scripts cannot
+                      read, so the page only knows whether it is there. Without
+                      it the Zerion source is off: no request, no error.
+       zerionProxy    the copy has that proxy (plain static hosting has not)
+     Keys an earlier version kept in localStorage are dropped. */
+  const keys = { zerion: false, zerionProxy: false, walletconnect: "" };
   async function loadKeys() {
     if (config.keys) {
       delete config.keys;
@@ -1184,8 +1215,26 @@ const CGS = (() => {
     }
     try {
       const r = await fetch("keys.json");
-      if (r.ok) Object.assign(keys, await r.json());
-    } catch { /* plain static hosting: no keys, Zerion and WalletConnect stay off */ }
+      if (r.ok) keys.walletconnect = (await r.json()).walletconnect || "";
+    } catch { /* plain static hosting: WalletConnect stays off */ }
+    try {
+      const r = await fetch("zerion/key");
+      if (r.ok) Object.assign(keys, { zerion: Boolean((await r.json()).set), zerionProxy: true });
+    } catch { /* no proxy: Zerion stays off */ }
+  }
+
+  /* Saves the visitor's Zerion key (in the request body, never in a URL), or
+     forgets it when empty, and fetches or drops the Zerion positions. */
+  async function setZerionKey(key) {
+    const r = await fetch("zerion/key", key
+      ? { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }) }
+      : { method: "DELETE" });
+    if (!r.ok) throw new Error(r.status === 400 ? "это не похоже на ключ Zerion API" : `HTTP ${r.status}`);
+    keys.zerion = Boolean(key);
+    for (const k of Object.keys(cache)) if (k.startsWith("zerion:")) delete cache[k];
+    save(KEY.cache, cache);
+    tick();
+    changed();
   }
 
   /* Everything the person set up, as one file for another browser or site
@@ -1208,7 +1257,7 @@ const CGS = (() => {
   return {
     api, ready, build,
     wallets: () => wallets, addWallet, removeWallet, setWalletLabel, walletType,
-    keys: () => ({ ...keys }), backup, restore,
+    keys: () => ({ ...keys }), setZerionKey, backup, restore,
     isRunning: () => running.size > 0,
   };
 })();

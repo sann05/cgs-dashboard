@@ -1,7 +1,8 @@
 "use strict";
 /* Watched wallets: a dialog to add (by address or by connecting MetaMask,
    Rabby, Phantom or WalletConnect), rename and remove them. Connecting only reads the address — nothing is signed or
-   sent, and the WalletConnect session is closed right after.
+   sent, and the WalletConnect session is closed right after. Below them, the
+   visitor's own Zerion API key (CGS.setZerionKey; this copy has none).
    Any view opens it with an element carrying data-wallets. */
 
 const Wallets = (() => {
@@ -77,6 +78,13 @@ const Wallets = (() => {
       #wallets-dlg .wd-qr { display: grid; justify-items: center; gap: 8px; margin-top: 10px; }
       #wallets-dlg .wd-qr svg { background: #fff; border-radius: 8px; width: 220px; height: 220px; }
       #wallets-dlg .wd-qr button { border: 0; background: none; color: var(--link, var(--blue, var(--accent))); font-size: 12px; cursor: pointer; }
+      #wallets-dlg .wd-keys-box > summary { cursor: pointer; font-size: 12px; color: var(--text-3, #8a94a6); margin-top: 14px; }
+      #wallets-dlg .wd-keys-box[open] > summary { margin-bottom: 8px; }
+      #wallets-dlg .wd-keys { display: grid; gap: 6px; }
+      #wallets-dlg .wd-keys .wd-key-row { display: flex; gap: 8px; }
+      #wallets-dlg .wd-keys .wd-key-row .wd-in { flex: 1; }
+      #wallets-dlg .wd-keys small { color: var(--text-3); font-size: 12px; line-height: 1.45; }
+      #wallets-dlg .wd-keys-box[hidden], #wallets-dlg .wd-keys [hidden] { display: none; }
       #wallets-dlg a { color: var(--link, var(--blue, var(--accent))); }
       @media (max-width: 560px) { #wallets-dlg .wd-row { grid-template-columns: auto minmax(0,1fr) auto; } #wallets-dlg .wd-via { display: none; } }
     </style>`);
@@ -93,6 +101,17 @@ const Wallets = (() => {
         <button class="wd-go">Добавить</button>
       </form>
       <div class="wd-msg" id="wd-msg" role="status"></div>
+      <details class="wd-keys-box" id="wd-keys-box"><summary></summary>
+      <form class="wd-keys" id="wd-keys">
+        <div class="wd-key-row">
+          <input class="wd-in" name="zerion" type="password" autocomplete="off" spellcheck="false" aria-label="Zerion API key">
+          <button class="wd-go">Сохранить</button>
+          <button type="button" class="wd-btn" id="wd-key-del" hidden>Удалить</button>
+        </div>
+        <small>Без своего ключа Zerion не видны позиции на EVM вне Aave, GMX, Pendle, Morpho, Compound и Fluid: общего ключа у страницы нет.
+          Бесплатный ключ выдают после регистрации на <a href="https://dashboard.zerion.io" target="_blank" rel="noopener">dashboard.zerion.io</a>.
+          Он хранится в cookie этого браузера, запросы с ним идут в Zerion через этот сайт.</small>
+      </form></details>
     </dialog>`);
     dlg = $("#wallets-dlg");
 
@@ -102,6 +121,12 @@ const Wallets = (() => {
       const f = e.target;
       add([{ address: f.elements.address.value, label: f.elements.label.value, via: "по адресу" }]) && f.reset();
     });
+    $("#wd-keys").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = e.target.elements.zerion;
+      if (input.value.trim()) saveKey(input.value.trim(), "Ключ Zerion сохранён в этом браузере").then((ok) => ok && (input.value = ""));
+    });
+    $("#wd-key-del").addEventListener("click", () => saveKey("", "Ключ Zerion удалён из этого браузера"));
     dlg.addEventListener("click", async (e) => {
       const del = e.target.closest("[data-del]");
       if (del) {
@@ -124,6 +149,27 @@ const Wallets = (() => {
     m.textContent = text;
     m.className = `wd-msg${err ? " err" : ""}`;
   };
+
+  async function saveKey(key, done) {
+    try {
+      await CGS.setZerionKey(key);
+      renderKey();
+      msg(done);
+      return true;
+    } catch (e) {
+      msg(`Не удалось сохранить ключ: ${e.message}`, true);
+      return false;
+    }
+  }
+
+  /* The key itself cannot be read back: the field only says whether one is saved. */
+  function renderKey() {
+    const k = CGS.keys();
+    $("#wd-keys-box").hidden = !k.zerionProxy;
+    $("#wd-keys-box > summary").textContent = `Ключ Zerion API · ${k.zerion ? "сохранён" : "не задан"}`;
+    $("#wd-keys").elements.zerion.placeholder = k.zerion ? "Сохранён. Чтобы заменить, вставьте другой" : "Вставьте ключ";
+    $("#wd-key-del").hidden = !k.zerion;
+  }
 
   function renderList() {
     const ws = CGS.wallets();
@@ -274,6 +320,8 @@ const Wallets = (() => {
     discover();
     renderList();
     renderConnect();
+    renderKey();
+    if (!dlg.open) $("#wd-keys-box").open = !CGS.keys().zerion;
     msg(CGS.wallets().length ? "" : "Добавьте хотя бы один кошелёк, чтобы увидеть позиции");
     if (!dlg.open) dlg.showModal();
   }

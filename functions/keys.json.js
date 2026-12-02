@@ -1,8 +1,5 @@
-// What this copy offers the page: whether Zerion is set up (the key itself
-// stays in the ZERION_API_KEY secret, see zerion/[[path]].js) and the
-// WalletConnect project ID. The local server.py answers the same path from .env.
+// What this copy offers the page: the WalletConnect project ID (a secret of
+// the Pages project). There is no Zerion key here: each visitor brings their
+// own, see zerion/[[path]].js. The local server.py answers the same path from .env.
 export const onRequestGet = ({ env }) =>
-  Response.json(
-    { zerion: Boolean(env.ZERION_API_KEY), walletconnect: env.WALLETCONNECT_PROJECT_ID || "" },
-    { headers: { "Cache-Control": "no-store" } },
-  );
+  Response.json({ walletconnect: env.WALLETCONNECT_PROJECT_ID || "" }, { headers: { "Cache-Control": "no-store" } });

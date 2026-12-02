@@ -11,9 +11,9 @@ python3 server.py            # http://localhost:8787
 Everything runs in the browser: whoever opens the page fetches their own
 wallets' positions straight from the protocols' APIs, and wallets, manual rows,
 zones, targets and history live in that browser's localStorage. The
-server serves `static/`, `keys.json` (is Zerion set up, WalletConnect ID) and a Zerion
-proxy that adds the key from `.env` (open it via http, not file://, so wallet extensions
-can see the page). Zerion answers browsers only from localhost, hence the proxy.
+server serves `static/`, `keys.json` (WalletConnect ID) and a Zerion proxy (open it via
+http, not file://, so wallet extensions can see the page). Zerion answers browsers only
+from localhost, hence the proxy; it asks with the visitor's own key (see Keys below).
 
 `/` is the one-screen view (everything fits 1280×760 and up, like the sheet):
 KPI strip, Growth Zone beside the signal, "К HF" and deposit boxes (same height),
@@ -31,12 +31,20 @@ button switches between a light DeBank theme and a dark Pendle one.
 - **Fetched**, per wallet, when the page opens and on ⟳ (no background polling): Aave V3 and V4 (official APIs), Kamino (API),
   GMX GM/GLV on Arbitrum (indexer + on-chain balances), Solana wallet (Jupiter balances
   and prices — public Solana RPCs refuse token lookups from browsers), everything else
-  on EVM wallets via Zerion (only with a key). Several open tabs share results through localStorage.
-- **Keys**: one set for everyone who opens this copy: locally from `.env` (not committed),
-  on the hosted copy from the Cloudflare Pages project's secrets of the same names. The
-  Zerion key stays on the server (`/zerion/…` proxy); the page only learns that it exists.
-  `ZERION_API_KEY` (free at zerion.io/api; EVM positions outside Aave/GMX) and `WALLETCONNECT_PROJECT_ID` (free at cloud.reown.com; without it the
-  WalletConnect button is hidden). The page has no key fields.
+  on EVM wallets via Zerion (only once the visitor has entered their own Zerion key). Several open tabs share results through localStorage.
+- **Keys**: `WALLETCONNECT_PROJECT_ID` (free at cloud.reown.com; without it the
+  WalletConnect button is hidden) is one for everyone who opens this copy: locally from
+  `.env` (not committed), on the hosted copy from the Cloudflare Pages project's secret of
+  the same name.
+- **Zerion key**: the copy has none. Each visitor enters their own under «Кошельки» →
+  «Ключ Zerion API» (free after signing up at dashboard.zerion.io). Without one the Zerion
+  source is simply off: no request, no error. The proxy (`/zerion/…`) hands the key back
+  as a cookie of that browser (HttpOnly, SameSite=Strict, `Path=/zerion/`, 400 days), reads
+  it from each request and passes it to Zerion; it is not stored or logged on the server,
+  never travels in a URL, and the page cannot read it back. One open of the page or one ⟳
+  costs one Zerion request per EVM wallet. Zerion's free plan allowed 75 such requests a
+  day when this was written (reset at 00:00 UTC): when Zerion answers that the day's quota
+  is spent, the page does not retry and says so with the reset time.
 - **Manual**: TON, loan, poker, corrections — edited on the page.
 - **History**: a snapshot on open / ⟳ when the last one is over an hour old and every source answered.
 
@@ -53,8 +61,14 @@ To move one's setup to another browser or to the hosted site: «Параметр
 `cgs-dashboard` (direct upload, no git connection), https://cgs-dashboard.pages.dev.
 `functions/zerion/[[path]].js` is the Zerion proxy, `functions/keys.json.js` says what is
 set up; `functions/api/seed.js` answers 404, so every browser
-there starts empty until it loads a copy. One-time setup: `npx wrangler login`, then
-`npx wrangler pages secret put ZERION_API_KEY --project-name cgs-dashboard`.
+there starts empty until it loads a copy. One-time setup: `npx wrangler login`, then, for
+the WalletConnect button, `npx wrangler pages secret put WALLETCONNECT_PROJECT_ID
+--project-name cgs-dashboard`.
+
+Every earlier deployment stays reachable at its own `<id>.cgs-dashboard.pages.dev`
+address with the code and the secrets it was published with. After a change to the proxy
+or to the secrets, delete the old ones (`npx wrangler pages deployment list` /
+`delete --project-name cgs-dashboard`), or they keep working by the old rules.
 
 ## CGS rules on the page
 
