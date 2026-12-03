@@ -142,6 +142,21 @@ const titleOf = (p) => {
 const subOf = (p) => (p.source === "manual" ? "" : p.kind === "lending" || p.source === "gmx" || p.name.startsWith(p.protocol)
   ? (p.chain !== "EVM" ? p.chain : "") : `${p.protocol === "Wallet" ? "" : p.protocol + " · "}${p.chain !== "EVM" ? p.chain : ""}`);
 
+/* Coins in a Growth cell: "0,6025 WBTC", several on separate lines */
+const coins = (legs) => legs.filter(([, a]) => ok(a) && a > 0).map(([sym, a]) => `<span>${amt(a)} ${esc(sym)}</span>`).join("");
+/* The Итого line: collateral coins summed by asset (cbBTC + WBTC = BTC); a coin of no known class stays by itself */
+function coinTotals(list) {
+  const sum = new Map();
+  for (const p of list) {
+    const legs = p.kind === "lending" ? p.collateral.map((l) => [l.symbol, l.amount])
+      : p.symbols?.length === 1 ? [[p.symbols[0], p.amount]] : [];
+    for (const [sym, a] of legs) if (sym && ok(a) && a > 0) {
+      const k = assetClass(sym) || sym;
+      sum.set(k, (sum.get(k) || 0) + a);
+    }
+  }
+  return coins([...sum].sort((x, y) => y[1] - x[1]));
+}
 function renderTables() {
   const s = data.summary, t = data.config.targets;
   const by = Object.fromEntries(ZONES.map((z) => [z, []]));
@@ -153,20 +168,20 @@ function renderTables() {
   const gRows = by.growth.map((p) => {
     if (p.source === "manual") {
       const c = manualCells(p), dv = p.kind === "lending" ? debtValue(p) : 0, cv = p.kind === "lending" ? collValue(p) : p.value;
-      return `<tr data-m="${esc(p.id.slice(7))}"><td>${c.name}</td><td>${c.value}</td><td class="opt">${c.qty}</td><td class="opt">${c.price}</td>
+      return `<tr data-m="${esc(p.id.slice(7))}"><td>${c.name}</td><td>${c.value}</td><td class="qty">${c.qty}</td><td class="opt">${c.price}</td>
         <td>${c.debt}</td><td>${dv && cv ? pct(dv / cv, 1, true) : ""}</td><td>${c.lt}</td>
         <td>${p.kind === "lending" ? `<span class="hf ${hfState(p.hf, t)}">${num(p.hf)}</span>` : ""}</td><td>${pct(cv / s.growth)}</td><td>${c.zone}</td></tr>`;
     }
     if (p.kind !== "lending") {
       return `<tr><td><div class="nm">${avatar(p)}${label(p, p.name)}<span class="sub">без займа</span></div></td>
-        <td>${usd(posValue(p), 0)}</td><td class="opt"></td><td class="opt"></td><td class="dim">—</td><td></td><td></td><td></td><td>${pct(posValue(p) / s.growth)}</td><td>${zoneSelect(p)}</td></tr>`;
+        <td>${usd(posValue(p), 0)}</td><td class="qty">${coins([[p.symbols?.length === 1 ? p.symbols[0] : "", p.amount]])}</td><td class="opt"></td><td class="dim">—</td><td></td><td></td><td></td><td>${pct(posValue(p) / s.growth)}</td><td>${zoneSelect(p)}</td></tr>`;
     }
     const c = p.collateral[0], cv = collValue(p), dv = debtValue(p);
     const qty = p.collateral.length === 1 && ok(c.amount) ? `${amt(c.amount)} ${c.symbol}` : "";
     const price = ok(c?.price) ? usd(c.price, c.price < 10 ? 2 : 0) : "";
     return `<tr><td><div class="nm" title="${esc(`${lendingTitle(p)} · ${subOf(p)}${qty ? ` · ${qty} по ${price}` : ""}`)}">${avatar(p)}${label(p, lendingTitle(p))}<span class="sub">${esc(subOf(p))}</span>${stale(p)}</div></td>
       <td>${usd(cv, 0)}</td>
-      <td class="dim opt">${p.collateral.length === 1 && ok(c.amount) ? amt(c.amount) : ""}</td>
+      <td class="qty">${coins(p.collateral.map((l) => [l.symbol, l.amount]))}</td>
       <td class="dim opt">${price}</td>
       <td>${usd(dv, 0)}</td>
       <td>${pct(dv / cv, 1, true)}</td>
@@ -178,9 +193,9 @@ function renderTables() {
   $("#growth").innerHTML = `
     <div class="box-h"><h2><i class="zi" style="background:var(--z-growth)"></i>Growth Zone</h2>
       <span class="tot"><small>залог</small>${usd(s.growth, 0)}</span></div>
-    <table class="t"><thead><tr><th>Позиция</th><th>Залог</th><th class="opt">Кол-во</th><th class="opt">Цена</th><th>Долг</th><th>LTV</th><th>Liq LTV</th><th>HF</th><th>Доля</th><th>Зона</th></tr></thead>
+    <table class="t"><thead><tr><th>Позиция</th><th>Залог</th><th class="qty">Кол-во</th><th class="opt">Цена</th><th>Долг</th><th>LTV</th><th>Liq LTV</th><th>HF</th><th>Доля</th><th>Зона</th></tr></thead>
       <tbody>${gRows || `<tr><td colspan="12" class="dim">Нет позиций</td></tr>`}</tbody>
-      <tfoot><tr><td>Итого</td><td>${usd(s.growth, 0)}</td><td class="opt"></td><td class="opt"></td><td>${usd(s.debt, 0)}</td><td>${pct(s.ltv, 1, true)}</td><td></td><td><span class="hf ${hfState(s.hf, t)}">${num(s.hf)}</span></td><td></td><td></td></tr></tfoot>
+      <tfoot><tr><td>Итого</td><td>${usd(s.growth, 0)}</td><td class="qty" title="Сумма монет в залоге: cbBTC и WBTC считаются вместе как BTC">${coinTotals(by.growth)}</td><td class="opt"></td><td>${usd(s.debt, 0)}</td><td>${pct(s.ltv, 1, true)}</td><td></td><td><span class="hf ${hfState(s.hf, t)}">${num(s.hf)}</span></td><td></td><td></td></tr></tfoot>
     </table>`;
 
   $("#yield").innerHTML = flatTable("yield", "Yield Zone", by.yield, s.yield, `Y/L ${pct(s.yl, 0)}`);

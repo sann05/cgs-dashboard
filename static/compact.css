@@ -181,6 +181,10 @@ a { color: var(--link); }
 .nm .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; flex: 0 1 auto; }
 .nm .sub { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 [data-theme="dark"] .nm .label { font-weight: 600; }
+/* Growth: collateral coins, one per line, never cut */
+.t .qty { white-space: nowrap; color: var(--text-2); font-size: 12px; }
+.t .qty span { display: block; line-height: 1.25; }
+.t tfoot .qty { color: var(--text); font-weight: 700; }
 /* a position name that opens its page in the protocol's app */
 a.label { color: inherit; text-decoration: none; cursor: pointer; }
 a.label:hover, a.label:focus-visible { text-decoration: underline; text-decoration-color: var(--text-3); text-underline-offset: 2px; }
