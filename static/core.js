@@ -28,7 +28,7 @@ const num = (x, d = 2) => (ok(x) ? nf(d).format(x) : "—");
 const amt = (x) => {
   if (!ok(x)) return "";
   const a = Math.abs(x);
-  return nf(a >= 1000 ? 0 : a >= 100 ? 2 : a >= 1 ? 4 : 6).format(x);
+  return nf(a >= 1000 ? 0 : a >= 100 ? 2 : 6).format(x);
 };
 const ago = (ts) => {
   if (!ts) return "—";
