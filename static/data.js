@@ -682,15 +682,16 @@ const CGS = (() => {
   /* ------------------------------------------- EVM wallet stablecoins */
   /* Stablecoins lying on an EVM wallet, read on-chain (balanceOf over public
      RPCs, no key): Zerion's index can lag a wallet by days, and idle stables
-     are what a rebalance is made of. Valued at $1. A token marked "llama" is
-     not a stable: one Zerion does not list at all (cbHYPE, unverified there),
-     priced from DefiLlama. `zerion` is Zerion's chain id, so Zerion skips
-     these exact tokens. */
+     are what a rebalance is made of. Valued at $1, except a token marked
+     "llama", priced from DefiLlama: cbHYPE, which Zerion does not list
+     (unverified there), and reUSD of Re Protocol, whose price grows with its
+     yield. `zerion` is Zerion's chain id, so Zerion skips these exact tokens. */
   const WALLET_STABLES = [
     { chain: "Ethereum", zerion: "ethereum", rpc: "https://ethereum-rpc.publicnode.com", tokens: [
       ["USDC", "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", 6], ["USDT", "0xdac17f958d2ee523a2206206994597c13d831ec7", 6],
       ["DAI", "0x6b175474e89094c44da98b954eedeac495271d0f", 18], ["USDG", "0xe343167631d89b6ffc58b88d6b7fb0228795491d", 6],
-      ["PYUSD", "0x6c3ea9036406852006290770bedfcaba0e23a0e8", 6]] },
+      ["PYUSD", "0x6c3ea9036406852006290770bedfcaba0e23a0e8", 6],
+      ["reUSD", "0x5086bf358635b81d8c47c66d1c8b9e567db70c72", 18, "llama"]], llama: "ethereum" },
     { chain: "Arbitrum", zerion: "arbitrum", rpc: "https://arbitrum-one-rpc.publicnode.com", tokens: [
       ["USDC", "0xaf88d065e77c8cc2239327c5edb3a432268e5831", 6], ["USDC.e", "0xff970a61a04b1ca14834a43f5de4533ebddb5cc8", 6],
       ["USDT0", "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9", 6], ["DAI", "0xda10009cbd5d07dd0cecc66161fc93d7c9000da1", 18]] },
@@ -710,6 +711,7 @@ const CGS = (() => {
     { chain: "BNB Chain", zerion: "binance-smart-chain", rpc: "https://bsc-rpc.publicnode.com", tokens: [
       ["USDC", "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", 18], ["USDT", "0x55d398326f99059ff775485246999027b3197955", 18]] },
   ];
+  const WALLET_EARNING = new Set(["reUSD"]);  // earns while it lies on the wallet: a Stability position, not idle cash
   const WALLET_STABLE_KEYS = new Set(WALLET_STABLES.flatMap((c) => c.tokens.map(([, addr]) => `${c.zerion}:${addr}`)));
 
   /* eth_call for every [to, data] in batched JSON-RPC requests; returns the
@@ -917,7 +919,8 @@ const CGS = (() => {
   /* The CGS rules:
        Growth     BTC / ETH / SOL (or derivatives) as collateral, stables as debt
        Yield      GMX pools of BTC/USD and ETH/USD
-       Stability  stablecoin loops, stables supplied to a lending protocol or Morpho vault, stable GMX pools, Pendle PT/LP of a stable
+       Stability  stablecoin loops, stables supplied to a lending protocol or Morpho vault, stable GMX pools, Pendle PT/LP of a stable,
+                  a yield-bearing stable on the wallet (reUSD)
        Вне CGS    everything else (wallets, other protocols, other GMX pools, …) */
   const MAJOR = new Set(["BTC", "ETH", "SOL"]);
   const LENDING_SOURCES = new Set(["aave", "aave4", "kamino", "morpho", "fluid", "compound"]);
@@ -940,6 +943,7 @@ const CGS = (() => {
     }
     // Fluid lending (fTokens) has no source of its own: Zerion lists it as "Fluid Yield: … Pool"
     if ((LENDING_SOURCES.has(p.source) || (p.source === "zerion" && p.protocol === "Fluid")) && syms.every(isStable)) return "stability";
+    if (p.source === "wallet" && syms.every((s) => WALLET_EARNING.has(s))) return "stability";
     // a PT (or LP) of a stable is a fixed-rate stable deposit; a YT is a yield bet
     if (p.source === "pendle") return p.stable && p.leg !== "yt" ? "stability" : "excluded";
     return "excluded";
@@ -956,7 +960,7 @@ const CGS = (() => {
     fluid: { label: "Fluid API", type: "evm", fetch: fluid },
     compound: { label: "Compound V3 (RPC)", type: "evm", fetch: compound },
     gmtrade: { label: "GMTrade (индексатор + RPC)", type: "solana", fetch: gmtrade },
-    wallet: { label: "Стейблы и cbHYPE в кошельке EVM (RPC)", type: "evm", fetch: walletStables },
+    wallet: { label: "Стейблы, reUSD и cbHYPE в кошельке EVM (RPC)", type: "evm", fetch: walletStables },
     solana: { label: "Jupiter (кошелёк Solana)", type: "solana", fetch: solanaWallet },
     // Zerion only covers the leftovers, and only once the person has entered their own key.
     zerion: { label: "Zerion", type: "evm", fetch: zerion, enabled: () => Boolean(keys.zerion) },
