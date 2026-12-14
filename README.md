@@ -30,7 +30,8 @@ button switches between a light DeBank theme and a dark Pendle one.
 
 - **Fetched**, per wallet, when the page opens and on ⟳ (no background polling): Aave V3 and V4 (official APIs), Kamino (API),
   GMX GM/GLV on Arbitrum (indexer + on-chain balances), Solana wallet (Jupiter balances
-  and prices — public Solana RPCs refuse token lookups from browsers), everything else
+  and prices — public Solana RPCs refuse token lookups from browsers), Chamber vaults
+  (dHEDGE API), everything else
   on EVM wallets via Zerion (only once the visitor has entered their own Zerion key). Several open tabs share results through localStorage.
 - **Keys**: `WALLETCONNECT_PROJECT_ID` (free at cloud.reown.com; without it the
   WalletConnect button is hidden) is one for everyone who opens this copy: locally from

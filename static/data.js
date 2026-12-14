@@ -12,7 +12,7 @@
      lending  {id, kind: "lending", source, protocol, chain, name,
                collateral: [{symbol, amount, value, price, lt}], debt: [{symbol, amount, value}], hf}
    plus the wallet it came from. Protocols are read from their own APIs (Aave
-   V3 and V4, Kamino lending and Earn, GMX, GMTrade, Morpho, Fluid, Pendle, Jupiter),
+   V3 and V4, Kamino lending and Earn, GMX, GMTrade, Morpho, Fluid, Pendle, Chamber, Jupiter),
    Compound V3 and stablecoins on EVM wallets straight from the chain; Zerion (optional, needs a key) covers whatever else
    sits on an EVM wallet. Zerion misprices Aave and GMX and lists
    Aave aTokens as wallet tokens, so those are skipped.
@@ -635,6 +635,32 @@ const CGS = (() => {
     return out;
   }
 
+  /* ------------------------------------------------- Chamber (dHEDGE) */
+  /* Shares of dHEDGE vaults, listed on chamberfi.com: the dHEDGE API gives a
+     wallet's shares and their value on every chain. What a vault does comes from
+     its composition, which also lists the enabled assets it holds none of:
+     `lp` = it runs a concentrated-liquidity position in BTC or ETH. */
+  const DHEDGE = "https://api-v2.dhedge.org/graphql";
+  async function dhedgeQ(query, variables) {
+    const d = await http(DHEDGE, { body: { query, variables } });
+    if (d.errors?.length || !d.data) throw new SourceError(`dHEDGE: ${d.errors?.[0]?.message || "пустой ответ"}`);
+    return d.data;
+  }
+  async function chamber(wallet) {
+    const { allFundsByInvestor: all } = await dhedgeQ(
+      "query($w: String!) { allFundsByInvestor(investorAddress: $w) { fundAddress fundName investorBalance investmentValue blockchainCode } }", { w: wallet });
+    const held = all.filter((f) => Number(f.investmentValue) / 1e18 >= 1);
+    return pool(held, 3, async (f) => {
+      const { fund } = await dhedgeQ("query($a: String!) { fund(address: $a) { symbol fundComposition { tokenName } } }", { a: f.fundAddress });
+      const assets = (fund?.fundComposition || []).map((t) => t.tokenName);
+      const code = f.blockchainCode || "";
+      return { id: `chamber:${wallet}:${code.toLowerCase()}:${f.fundAddress.toLowerCase()}`, kind: "asset", source: "chamber", protocol: "Chamber",
+        chain: code.charAt(0) + code.slice(1).toLowerCase(), name: f.fundName, symbols: [fund?.symbol || f.fundName],
+        lp: assets.some((t) => /^ULP$| CL$/.test(t)) && assets.some((t) => ["BTC", "ETH"].includes(assetClass(t))),
+        amount: Number(f.investorBalance) / 1e18, value: Number(f.investmentValue) / 1e18, url: `https://chamberfi.com/vault/${f.fundAddress}` };
+    });
+  }
+
   /* ------------------------------------------------------------ Fluid */
   /* Fluid vault positions are NFTs; the API lists a wallet's NFTs per chain
      together with the vault (tokens with prices, liquidation threshold, oracle).
@@ -842,7 +868,7 @@ const CGS = (() => {
   }
 
   /* ----------------------------------------------------------- Zerion */
-  const OWN = (proto, chain) => proto === "Aave V3" || proto === "Aave V4" || proto === "Pendle" || /^Morpho/.test(proto || "") ||
+  const OWN = (proto, chain) => proto === "Aave V3" || proto === "Aave V4" || proto === "Pendle" || proto === "dHEDGE" || /^Morpho/.test(proto || "") ||
     (proto === "GMX V2" && chain === "arbitrum") || (proto === "Compound V3" && COMPOUND_ZERION.has(chain));
 
   /* Zerion answers browsers only from localhost: requests go through this
@@ -918,7 +944,7 @@ const CGS = (() => {
   /* ------------------------------------------------------------ zones */
   /* The CGS rules:
        Growth     BTC / ETH / SOL (or derivatives) as collateral, stables as debt
-       Yield      GMX pools of BTC/USD and ETH/USD
+       Yield      GMX pools of BTC/USD and ETH/USD, Chamber vaults that provide BTC or ETH liquidity
        Stability  stablecoin loops, stables supplied to a lending protocol or Morpho vault, stable GMX pools, Pendle PT/LP of a stable,
                   a yield-bearing stable on the wallet (reUSD)
        Вне CGS    everything else (wallets, other protocols, other GMX pools, …) */
@@ -943,6 +969,7 @@ const CGS = (() => {
     }
     // Fluid lending (fTokens) has no source of its own: Zerion lists it as "Fluid Yield: … Pool"
     if ((LENDING_SOURCES.has(p.source) || (p.source === "zerion" && p.protocol === "Fluid")) && syms.every(isStable)) return "stability";
+    if (p.source === "chamber") return p.lp ? "yield" : "excluded";
     if (p.source === "wallet" && syms.every((s) => WALLET_EARNING.has(s))) return "stability";
     // a PT (or LP) of a stable is a fixed-rate stable deposit; a YT is a yield bet
     if (p.source === "pendle") return p.stable && p.leg !== "yt" ? "stability" : "excluded";
@@ -956,6 +983,7 @@ const CGS = (() => {
     kamino: { label: "Kamino API", type: "solana", fetch: kamino },
     gmx: { label: "GMX + Arbitrum RPC", type: "evm", fetch: gmx },
     pendle: { label: "Pendle API", type: "evm", fetch: pendle },
+    chamber: { label: "Chamber (dHEDGE API)", type: "evm", fetch: chamber },
     morpho: { label: "Morpho API", type: "evm", fetch: morpho },
     fluid: { label: "Fluid API", type: "evm", fetch: fluid },
     compound: { label: "Compound V3 (RPC)", type: "evm", fetch: compound },

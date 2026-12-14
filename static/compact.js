@@ -294,7 +294,7 @@ function renderSources() {
   srcErrors = err;
   $("#srclist").innerHTML = src.map((s) => {
     const cls = s.loading ? "load" : s.error ? "err" : "";
-    const name = { aave: "Aave V3", aave4: "Aave V4", kamino: "Kamino", gmx: "GMX", morpho: "Morpho", fluid: "Fluid", compound: "Compound", gmtrade: "GMTrade", pendle: "Pendle", wallet: "Кошелёк EVM", solana: "Solana", zerion: "Zerion" }[s.name] || s.label;
+    const name = { aave: "Aave V3", aave4: "Aave V4", kamino: "Kamino", gmx: "GMX", morpho: "Morpho", fluid: "Fluid", compound: "Compound", gmtrade: "GMTrade", pendle: "Pendle", chamber: "Chamber", wallet: "Кошелёк EVM", solana: "Solana", zerion: "Zerion" }[s.name] || s.label;
     return `<span class="src ${cls}" title="${esc(`${s.label}: ${s.error ? `ошибка — ${s.error}` : `обновлено ${clock(s.okAt)}; ⟳ — обновить`}`)}"><i></i>${esc(name)} · ${s.loading ? "загрузка" : ago(s.okAt)}</span>`;
   }).join("");
 }
